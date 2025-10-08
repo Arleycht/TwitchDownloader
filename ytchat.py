@@ -78,27 +78,23 @@ class Chat:
             self.history = json.load(f)
 
         current_history = self._raw_fetch()
+        new_history = []
 
-        latest_timestamp_usec = get_timestamp_usec(self.history[-1])
-        new_history = [
-            x for x in current_history if get_timestamp_usec(x) > latest_timestamp_usec
-        ]
+        if len(self.history) > 0:
+            latest_timestamp_usec = get_timestamp_usec(self.history[-1])
+            new_history = [
+                x
+                for x in current_history
+                if get_timestamp_usec(x) > latest_timestamp_usec
+            ]
 
-        self.history += new_history
+            self.history += new_history
 
         return len(current_history) > len(new_history), len(new_history)
 
     def write_history(self, file: str):
         with open(file, "w") as f:
             json.dump(self.history, f, indent=4)
-
-
-def get_timestamp_usec(raw_entry):
-    return int(
-        raw_entry["addChatItemAction"]["item"]["liveChatTextMessageRenderer"][
-            "timestampUsec"
-        ]
-    )
 
 
 def _find_key(obj, target_key):
@@ -121,13 +117,22 @@ def _find_key(obj, target_key):
     return None
 
 
+def get_timestamp_usec(raw_entry):
+    # return int(
+    #     raw_entry["addChatItemAction"]["item"]["liveChatTextMessageRenderer"][
+    #         "timestampUsec"
+    #     ]
+    # )
+    return int(_find_key(raw_entry, "timestampUsec"))
+
+
 def get_options_from_live_page(data: str, use_top_chat=False) -> ChatOptions:
     # Get live ID
     id_match = re.search(
         r'<link rel="canonical" href="https://www.youtube.com/watch\?v=(.+?)">', data
     )
     if not id_match:
-        raise ValueError("Live Stream was not found")
+        raise ValueError("Live stream was not found")
 
     live_id = id_match.group(1)
 
@@ -206,35 +211,197 @@ def strip_tracking(obj):
         return obj
 
 
-def strip_actions(actions_dict: Dict[str, Any]):
-    result = {}
+def _recursive_get(dict: Dict, keys: list):
+    v = dict
 
-    if "addChatItemAction" in actions_dict:
-        chat_item = actions_dict["addChatItemAction"]["item"]
+    for k in keys:
+        v = v.get(k)
 
-        if "liveChatTextMessageRenderer" in chat_item:
-            chat_message_renderer = chat_item["liveChatTextMessageRenderer"]
+        if not v:
+            return None
 
-            chat_keys = [
+    return None
+
+
+def strip_chat(item):
+    renderer = item.get("liveChatTextMessageRenderer")
+
+    if renderer:
+        chat_keys = [
+            "authorBadges",
+            "authorExternalChannelId",
+            "authorName",
+            "authorPhoto",
+            "id",
+            "message",
+            "timestampUsec",
+        ]
+
+        return {
+            "item": {
+                "liveChatTextMessageRenderer": {
+                    k: v for k, v in renderer.items() if k in chat_keys
+                }
+            }
+        }
+
+
+def strip_super_chat(item):
+    renderer = item.get("liveChatTickerPaidMessageItemRenderer")
+
+    if renderer:
+        chat_keys = [
+            "id",
+            "authorUsername",
+            "authorExternalChannelId",
+            "sponsorPhoto",
+            # "showItemEndpoint",
+            "detailIcon",
+            "detailText",
+            "detailTextColor",
+            "startBackgroundColor",
+            "endBackgroundColor",
+        ]
+
+        new_renderer = {
+            "item": {
+                "liveChatTickerPaidMessageItemRenderer": {
+                    k: v for k, v in renderer.items() if k in chat_keys
+                }
+            }
+        }
+
+        sub_renderer = renderer["showItemEndpoint"]["showLiveChatItemEndpoint"][
+            "renderer"
+        ]
+        new_sub_renderer = {}
+
+        if "liveChatPaidMessageRenderer" in sub_renderer:
+            # Super chat
+            new_sub_renderer["liveChatPaidMessageRenderer"] = {}
+
+            sub_renderer_keys = [
                 "authorBadges",
-                "authorExternalChannelId",
                 "authorName",
                 "authorPhoto",
                 "id",
                 "message",
                 "timestampUsec",
+                "purchaseAmountText",
+                "headerBackgroundColor",
+                # "headerTextColor",
+                "bodyBackgroundColor",
+                "bodyTextColor",
+                "authorExternalChannelId",
+                "authorNameTextColor",
             ]
 
-            result["addChatItemAction"] = {
-                "item": {
-                    "liveChatTextMessageRenderer": {
-                        k: v for k, v in chat_message_renderer.items() if k in chat_keys
-                    }
+            new_sub_renderer = {
+                k: v for k, v in sub_renderer.items() if k in sub_renderer_keys
+            }
+        elif "liveChatSponsorshipsGiftPurchaseAnnouncementRenderer" in sub_renderer:
+            # Gift memberships
+            pass
+
+        new_renderer["showItemEndpoint"] = {
+            "showLiveChatItemEndpoint": {"renderer": new_sub_renderer}
+        }
+
+        # return new_renderer
+        return renderer
+
+
+def strip_membership(item):
+    renderer = item.get("liveChatTickerSponsorItemRenderer")
+
+    if renderer:
+        chat_keys = [
+            "id",
+            # "authorUsername",
+            "authorExternalChannelId",
+            "sponsorPhoto",
+            # "showItemEndpoint",
+            "detailIcon",
+            "detailText",
+            "detailTextColor",
+            "startBackgroundColor",
+            "endBackgroundColor",
+        ]
+
+        new_renderer = {
+            "item": {
+                "liveChatTickerSponsorItemRenderer": {
+                    k: v for k, v in renderer.items() if k in chat_keys
                 }
             }
+        }
 
-    if "addLiveChatTickerItemAction" in actions_dict:
-        print("Not implemented: Strip superchat")
+        sub_renderer = renderer["showItemEndpoint"]["showLiveChatItemEndpoint"][
+            "renderer"
+        ]
+        new_sub_renderer = {}
+
+        if "liveChatPaidMessageRenderer" in sub_renderer:
+            # Super chat
+            new_sub_renderer["liveChatPaidMessageRenderer"] = {}
+
+            sub_renderer_keys = [
+                "authorBadges",
+                "authorName",
+                "authorPhoto",
+                "id",
+                "message",
+                "timestampUsec",
+                "purchaseAmountText",
+                "headerBackgroundColor",
+                # "headerTextColor",
+                "bodyBackgroundColor",
+                "bodyTextColor",
+                "authorExternalChannelId",
+                "authorNameTextColor",
+            ]
+
+            new_sub_renderer = {
+                k: v for k, v in sub_renderer.items() if k in sub_renderer_keys
+            }
+        elif "liveChatSponsorshipsGiftPurchaseAnnouncementRenderer" in sub_renderer:
+            # Gift memberships
+            pass
+
+        new_renderer["showItemEndpoint"] = {
+            "showLiveChatItemEndpoint": {"renderer": new_sub_renderer}
+        }
+
+        # return new_renderer
+        return renderer
+
+
+def strip_gifted_membership(item):
+    pass
+
+
+def strip_action(action_name: str, item):
+    if action_name == "addChatItemAction":
+        return strip_chat(item)
+    elif action_name == "addLiveChatTickerItemAction":
+        return strip_super_chat(item)
+    elif action_name == "liveChatTickerSponsorItemRenderer":
+        return strip_membership(item)
+    else:
+        print(f'Unknown action "{action_name}" not implemented')
+
+
+def strip_actions(actions_dict: Dict[str, Any]):
+    result = {}
+
+    for action_name, action in actions_dict.items():
+        item = action.get("item")
+
+        if item:
+            stripped_item = strip_action(action_name, item)
+
+            if stripped_item:
+                result[action_name] = stripped_item
 
     # if "removeChatItemByAuthorAction" in actions_dict:
     #     print("Not implemented: removeChatItemByAuthorAction")
@@ -311,15 +478,6 @@ def fetch_raw(options: ChatOptions):
 def fetch_chat(options: ChatOptions) -> tuple[list[Any], str]:
     response, raw_history = fetch_raw(options)
 
-    if (
-        response.get("continuationContents", {})
-        .get("liveChatContinuation", {})
-        .get("actions")
-    ):
-        raw_history = strip_tracking(
-            response["continuationContents"]["liveChatContinuation"]["actions"]
-        )
-
     continuation_data = (
         response.get("continuationContents", {})
         .get("liveChatContinuation", {})
@@ -335,9 +493,6 @@ def fetch_chat(options: ChatOptions) -> tuple[list[Any], str]:
     elif continuation_data.get("timedContinuationData"):
         new_continuation = continuation_data["timedContinuationData"]["continuation"]
 
-    # with open(f"{options.live_id}_raw.json", "w") as f:
-    #     json.dump(response, f, indent=4)
-
     stripped_history = []
 
     for action in raw_history:
@@ -348,9 +503,6 @@ def fetch_chat(options: ChatOptions) -> tuple[list[Any], str]:
                 stripped_history.append(stripped_action)
         except Exception as e:
             print(action)
-            print("Unknown exception")
-
-    # with open(f"{options.live_id}.json", "w") as f:
-    #     json.dump(stripped_history, f, indent=4)
+            raise e
 
     return stripped_history, new_continuation
